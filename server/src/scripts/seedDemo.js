@@ -3,6 +3,7 @@ import { connectDB } from '../config/db.js';
 import Appointment from '../models/appointment.model.js';
 import Doctor from '../models/doctor.model.js';
 import { getDefaultDoctors } from '../services/mockDoctor.service.js';
+import { buildAppointmentWhatsAppMessage } from '../services/whatsapp.service.js';
 
 const symptomTemplates = {
   Cardiology: [
@@ -58,6 +59,19 @@ const buildAppointmentDate = (index) => {
   return date;
 };
 
+const patientNames = [
+  'Aarav Sharma',
+  'Meera Iyer',
+  'Kabir Khan',
+  'Anika Rao',
+  'Rohan Patel',
+  'Priya Menon',
+  'Dev Nair',
+  'Sana Qureshi',
+  'Ishaan Verma',
+  'Tara Joshi'
+];
+
 const buildAppointments = (doctors) =>
   Array.from({ length: 64 }, (_, index) => {
     const doctor = doctors[index % doctors.length];
@@ -65,10 +79,17 @@ const buildAppointments = (doctors) =>
     const [patientSymptoms, severity, emergencyFlag] = templates[index % templates.length];
     const startsAt = buildAppointmentDate(index);
 
-    return {
+    const appointment = {
       tenantId: null,
       patientId: null,
       patientSymptoms,
+      patientDetails: {
+        fullName: patientNames[index % patientNames.length],
+        age: 18 + (index % 58),
+        gender: ['female', 'male', 'other'][index % 3],
+        phone: `+91 98${String(70000000 + index * 1379).slice(0, 8)}`,
+        email: index % 4 === 0 ? `patient${index + 1}@example.com` : ''
+      },
       department: doctor.department,
       doctor: {
         id: doctor.id,
@@ -86,6 +107,14 @@ const buildAppointments = (doctors) =>
       status: index % 7 === 0 ? 'completed' : 'confirmed',
       notes: 'Demo appointment generated for MVP analytics.'
     };
+
+    appointment.notification = {
+      channel: 'whatsapp',
+      status: 'simulated',
+      message: buildAppointmentWhatsAppMessage(appointment)
+    };
+
+    return appointment;
   });
 
 const runSeed = async () => {

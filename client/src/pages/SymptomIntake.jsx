@@ -1,11 +1,22 @@
 import { useRef, useState } from 'react';
-import { AlertTriangle, CalendarCheck, CheckCircle2, Loader2, Mic, MicOff, Stethoscope } from 'lucide-react';
+import {
+  AlertTriangle,
+  CalendarCheck,
+  CheckCircle2,
+  CreditCard,
+  Loader2,
+  MessageCircle,
+  Mic,
+  MicOff,
+  Stethoscope
+} from 'lucide-react';
 import Button from '../components/ui/Button.jsx';
 import Input from '../components/ui/Input.jsx';
 import Textarea from '../components/ui/Textarea.jsx';
 import { createAppointment } from '../services/appointment.service.js';
 import { listDoctors } from '../services/doctor.service.js';
 import { createIntake } from '../services/intake.service.js';
+import { buildPaymentPayload, simulateMockPayment } from '../services/payment.service.js';
 
 const severityStyles = {
   low: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
@@ -35,6 +46,24 @@ const getSpeechRecognition = () => {
   return window.SpeechRecognition || window.webkitSpeechRecognition || null;
 };
 
+const emptyPatientDetails = {
+  fullName: '',
+  age: '',
+  gender: '',
+  phone: '',
+  email: ''
+};
+
+const consultationFees = {
+  Cardiology: 1200,
+  Neurology: 1300,
+  Orthopedics: 1000,
+  Pulmonology: 1100,
+  Pediatrics: 800,
+  Dermatology: 900,
+  'General Medicine': 600
+};
+
 export default function SymptomIntake() {
   const recognitionRef = useRef(null);
   const baseTranscriptRef = useRef('');
@@ -47,10 +76,15 @@ export default function SymptomIntake() {
   const [doctors, setDoctors] = useState([]);
   const [selectedDoctor, setSelectedDoctor] = useState(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
+  const [patientDetails, setPatientDetails] = useState(emptyPatientDetails);
   const [confirmation, setConfirmation] = useState(null);
+  const [whatsappPreview, setWhatsappPreview] = useState(null);
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isBooking, setIsBooking] = useState(false);
+  const [isPaying, setIsPaying] = useState(false);
+  const [paymentSuccess, setPaymentSuccess] = useState(false);
+  const [paymentFailed, setPaymentFailed] = useState(false);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -61,6 +95,10 @@ export default function SymptomIntake() {
     setConfirmation(null);
     setSelectedDoctor(null);
     setSelectedSlot(null);
+    setPatientDetails(emptyPatientDetails);
+    setPaymentSuccess(false);
+    setPaymentFailed(false);
+    setWhatsappPreview(null);
 
     const form = new FormData(event.currentTarget);
     const payload = Object.fromEntries(form);
@@ -136,9 +174,39 @@ export default function SymptomIntake() {
     recognition.start();
   };
 
-  const handleBookAppointment = async () => {
+  const consultationFee = analysis ? consultationFees[analysis.recommendedDepartment] || 700 : 0;
+  const canPay = selectedDoctor && selectedSlot && patientDetails.fullName.trim() && patientDetails.phone.trim();
+
+  const handleMockPayment = async ({ shouldFail = false } = {}) => {
     if (!intake || !analysis || !selectedDoctor || !selectedSlot) {
       setError('Select a doctor and slot to continue.');
+      return;
+    }
+
+    if (!patientDetails.fullName.trim() || !patientDetails.phone.trim()) {
+      setError('Patient name and phone number are required.');
+      return;
+    }
+
+    setError('');
+    setPaymentFailed(false);
+    setPaymentSuccess(false);
+    setIsPaying(true);
+
+    try {
+      await simulateMockPayment({ shouldFail });
+      setPaymentSuccess(true);
+    } catch (paymentError) {
+      setPaymentFailed(true);
+      setError(paymentError.message);
+    } finally {
+      setIsPaying(false);
+    }
+  };
+
+  const handleBookAppointment = async () => {
+    if (!paymentSuccess) {
+      setError('Complete payment before confirming the appointment.');
       return;
     }
 
@@ -156,16 +224,31 @@ export default function SymptomIntake() {
           specialty: selectedDoctor.specialty
         },
         slot: selectedSlot,
+        patientDetails: {
+          ...patientDetails,
+          age: patientDetails.age ? Number(patientDetails.age) : undefined
+        },
+        payment: buildPaymentPayload({ amount: consultationFee }),
         severity: analysis.severity,
         emergencyFlag: analysis.emergencyFlag
       });
 
       setConfirmation(response.appointment);
+      setWhatsappPreview(response.whatsappPreview);
     } catch (requestError) {
       setError(requestError.response?.data?.message || 'Unable to book appointment. Please try again.');
     } finally {
       setIsBooking(false);
     }
+  };
+
+  const handlePatientDetailsChange = (event) => {
+    setPaymentSuccess(false);
+    setPaymentFailed(false);
+    setPatientDetails((current) => ({
+      ...current,
+      [event.target.name]: event.target.value
+    }));
   };
 
   if (confirmation) {
@@ -182,6 +265,11 @@ export default function SymptomIntake() {
           <h2 className="mt-1 text-2xl font-semibold text-slate-950 sm:text-3xl">Your appointment is booked</h2>
         </div>
         <div className="mt-6 grid gap-3 sm:grid-cols-2">
+          <div className="rounded-lg border border-slate-200 p-4 transition-shadow hover:shadow-sm">
+            <p className="text-sm text-slate-500">Patient</p>
+            <p className="mt-1 font-semibold text-slate-950">{confirmation.patientDetails.fullName}</p>
+            <p className="text-sm text-slate-600">{confirmation.patientDetails.phone}</p>
+          </div>
           <div className="rounded-lg border border-slate-200 p-4 transition-shadow hover:shadow-sm">
             <p className="text-sm text-slate-500">Doctor</p>
             <p className="mt-1 font-semibold text-slate-950">{confirmation.doctor.name}</p>
@@ -204,6 +292,29 @@ export default function SymptomIntake() {
             >
               {confirmation.severity}
             </span>
+          </div>
+          <div className="rounded-lg border border-slate-200 p-4 transition-shadow hover:shadow-sm">
+            <p className="text-sm text-slate-500">Payment</p>
+            <p className="mt-1 font-semibold text-slate-950">₹{confirmation.payment?.amount || consultationFee}</p>
+            <p className="text-sm capitalize text-emerald-700">{confirmation.payment?.status || 'paid'}</p>
+          </div>
+        </div>
+        <div className="mt-6 rounded-lg border border-emerald-200 bg-[#e7f8ef] p-4 shadow-sm">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#25d366] text-white">
+                <MessageCircle size={19} />
+              </span>
+              <div>
+                <p className="font-semibold text-slate-950">WhatsApp confirmation sent</p>
+                <p className="text-sm text-slate-600">Simulated message preview for {confirmation.patientDetails.phone}</p>
+              </div>
+            </div>
+            <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-emerald-700">Demo</span>
+          </div>
+
+          <div className="mt-4 rounded-lg bg-white p-4 text-sm leading-6 text-slate-800 shadow-sm">
+            <pre className="whitespace-pre-wrap font-sans">{whatsappPreview?.message || confirmation.notification?.message}</pre>
           </div>
         </div>
         <Button className="mt-6 inline-flex items-center gap-2" onClick={() => window.location.reload()}>
@@ -345,10 +456,10 @@ export default function SymptomIntake() {
             </div>
             <Button
               onClick={handleBookAppointment}
-              disabled={!selectedDoctor || !selectedSlot || isBooking}
+              disabled={!paymentSuccess || isBooking}
               className="inline-flex w-full items-center justify-center gap-2 sm:w-auto"
             >
-              {isBooking ? <Spinner label="Booking appointment" /> : <><CalendarCheck size={16} /> Book Appointment</>}
+              {isBooking ? <Spinner label="Confirming appointment" /> : <><CalendarCheck size={16} /> Confirm Appointment</>}
             </Button>
           </div>
 
@@ -378,6 +489,8 @@ export default function SymptomIntake() {
                     onClick={() => {
                       setSelectedDoctor(doctor);
                       setSelectedSlot(null);
+                      setPaymentSuccess(false);
+                      setPaymentFailed(false);
                     }}
                   >
                     Select
@@ -391,7 +504,11 @@ export default function SymptomIntake() {
                         key={slot.id}
                         type="button"
                         disabled={isBooking}
-                        onClick={() => setSelectedSlot(slot)}
+                        onClick={() => {
+                          setSelectedSlot(slot);
+                          setPaymentSuccess(false);
+                          setPaymentFailed(false);
+                        }}
                         className={`rounded-md border px-3 py-2 text-left text-sm font-medium transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
                           selectedSlot?.id === slot.id
                             ? 'border-cyan-700 bg-cyan-700 text-white shadow-sm'
@@ -406,6 +523,144 @@ export default function SymptomIntake() {
               </article>
             ))}
           </div>
+
+          {selectedDoctor && selectedSlot ? (
+            <div className="mt-6 rounded-lg border border-cyan-100 bg-cyan-50/50 p-4 sm:p-5">
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                  <p className="text-sm font-medium text-cyan-700">Step 4</p>
+                  <h3 className="text-xl font-semibold text-slate-950">Patient Details</h3>
+                </div>
+                <p className="text-sm text-slate-600">Required before confirmation</p>
+              </div>
+
+              <div className="mt-4 grid gap-4 md:grid-cols-2">
+                <Input
+                  label="Full Name"
+                  name="fullName"
+                  value={patientDetails.fullName}
+                  onChange={handlePatientDetailsChange}
+                  placeholder="Aarav Sharma"
+                  required
+                />
+                <Input
+                  label="Phone Number"
+                  name="phone"
+                  value={patientDetails.phone}
+                  onChange={handlePatientDetailsChange}
+                  placeholder="+91 98765 43210"
+                  required
+                />
+                <Input
+                  label="Age"
+                  name="age"
+                  type="number"
+                  min="0"
+                  value={patientDetails.age}
+                  onChange={handlePatientDetailsChange}
+                  placeholder="34"
+                />
+                <label className="block">
+                  <span className="mb-1 block text-sm font-medium text-slate-700">Gender</span>
+                  <select
+                    name="gender"
+                    value={patientDetails.gender}
+                    onChange={handlePatientDetailsChange}
+                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100"
+                  >
+                    <option value="">Select gender</option>
+                    <option value="female">Female</option>
+                    <option value="male">Male</option>
+                    <option value="other">Other</option>
+                    <option value="prefer-not-to-say">Prefer not to say</option>
+                  </select>
+                </label>
+                <div className="md:col-span-2">
+                  <Input
+                    label="Email (optional)"
+                    name="email"
+                    type="email"
+                    value={patientDetails.email}
+                    onChange={handlePatientDetailsChange}
+                    placeholder="patient@example.com"
+                  />
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {selectedDoctor && selectedSlot && patientDetails.fullName.trim() && patientDetails.phone.trim() ? (
+            <div className="mt-6 rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                  <p className="text-sm font-medium text-cyan-700">Step 5</p>
+                  <h3 className="text-xl font-semibold text-slate-950">Payment Summary</h3>
+                </div>
+                {paymentSuccess ? (
+                  <span className="inline-flex items-center gap-2 rounded-md bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700">
+                    <CheckCircle2 size={16} />
+                    Payment successful
+                  </span>
+                ) : paymentFailed ? (
+                  <span className="inline-flex items-center gap-2 rounded-md bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">
+                    <AlertTriangle size={16} />
+                    Payment failed
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-lg border border-slate-200 p-3">
+                  <p className="text-sm text-slate-500">Patient</p>
+                  <p className="mt-1 font-semibold text-slate-950">{patientDetails.fullName}</p>
+                </div>
+                <div className="rounded-lg border border-slate-200 p-3">
+                  <p className="text-sm text-slate-500">Doctor</p>
+                  <p className="mt-1 font-semibold text-slate-950">{selectedDoctor.name}</p>
+                </div>
+                <div className="rounded-lg border border-slate-200 p-3">
+                  <p className="text-sm text-slate-500">Department</p>
+                  <p className="mt-1 font-semibold text-slate-950">{analysis.recommendedDepartment}</p>
+                </div>
+                <div className="rounded-lg border border-slate-200 p-3">
+                  <p className="text-sm text-slate-500">Slot</p>
+                  <p className="mt-1 font-semibold text-slate-950">{selectedSlot.label}</p>
+                </div>
+                <div className="rounded-lg border border-cyan-200 bg-cyan-50 p-3">
+                  <p className="text-sm text-cyan-700">Consultation Fee</p>
+                  <p className="mt-1 text-2xl font-semibold text-cyan-900">₹{consultationFee}</p>
+                </div>
+              </div>
+
+              {paymentFailed ? (
+                <div className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700">
+                  Demo failure selected. Try again with Pay Now to continue.
+                </div>
+              ) : null}
+
+              <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-sm text-slate-600">Demo payment only. No real charge will be made.</p>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <button
+                    type="button"
+                    onClick={() => handleMockPayment()}
+                    disabled={isPaying || paymentSuccess}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+                  >
+                    {isPaying ? <Spinner label="Processing payment" /> : <><CreditCard size={16} /> {paymentSuccess ? 'Paid' : 'Pay Now'}</>}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleMockPayment({ shouldFail: true })}
+                    disabled={isPaying || paymentSuccess}
+                    className="inline-flex w-full items-center justify-center rounded-md border border-red-200 px-4 py-2 text-sm font-semibold text-red-700 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+                  >
+                    Simulate Failure
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
         </section>
       ) : null}
     </section>

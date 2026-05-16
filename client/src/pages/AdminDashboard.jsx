@@ -146,6 +146,11 @@ function AppointmentCard({ appointment }) {
 
       <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
         <div>
+          <p className="text-slate-500">Patient</p>
+          <p className="font-semibold text-slate-900">{appointment.patientDetails?.fullName || 'Walk-in patient'}</p>
+          <p className="text-xs text-slate-500">{appointment.patientDetails?.phone || 'No phone recorded'}</p>
+        </div>
+        <div>
           <p className="text-slate-500">Department</p>
           <p className="font-semibold text-slate-900">{appointment.department}</p>
         </div>
