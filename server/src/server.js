@@ -1,8 +1,9 @@
 import app from './app.js';
 import { connectDB } from './config/db.js';
-import { env } from './config/env.js';
+import { env, validateRequiredEnv } from './config/env.js';
 
 const startServer = async () => {
+  validateRequiredEnv();
   await connectDB();
 
   app.listen(env.port, () => {
@@ -11,6 +12,6 @@ const startServer = async () => {
 };
 
 startServer().catch((error) => {
-  console.error('Failed to start server:', error);
+  console.error('Failed to start server:', error.message);
   process.exit(1);
 });

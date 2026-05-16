@@ -41,3 +41,14 @@ cd ../client && npm run dev
 ```
 
 The API runs on `http://localhost:5000` and the client runs on `http://localhost:5173`.
+
+## Demo Data
+
+Reset and seed realistic healthcare demo data:
+
+```bash
+cd server
+npm run seed
+```
+
+The seeder recreates demo doctors and appointments for dashboard analytics.

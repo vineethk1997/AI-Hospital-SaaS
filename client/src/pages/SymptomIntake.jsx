@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { AlertTriangle, CalendarCheck, CheckCircle2, Loader2, Stethoscope } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { AlertTriangle, CalendarCheck, CheckCircle2, Loader2, Mic, MicOff, Stethoscope } from 'lucide-react';
 import Button from '../components/ui/Button.jsx';
 import Input from '../components/ui/Input.jsx';
 import Textarea from '../components/ui/Textarea.jsx';
@@ -22,7 +22,26 @@ function Spinner({ label }) {
   );
 }
 
+const languageOptions = [
+  { label: 'English', value: 'en-IN' },
+  { label: 'Hindi', value: 'hi-IN' }
+];
+
+const getSpeechRecognition = () => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+};
+
 export default function SymptomIntake() {
+  const recognitionRef = useRef(null);
+  const baseTranscriptRef = useRef('');
+  const [symptomsText, setSymptomsText] = useState('');
+  const [voiceLanguage, setVoiceLanguage] = useState('en-IN');
+  const [isListening, setIsListening] = useState(false);
+  const [voiceMessage, setVoiceMessage] = useState('');
   const [analysis, setAnalysis] = useState(null);
   const [intake, setIntake] = useState(null);
   const [doctors, setDoctors] = useState([]);
@@ -35,7 +54,10 @@ export default function SymptomIntake() {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    recognitionRef.current?.stop();
+    setIsListening(false);
     setError('');
+    setVoiceMessage('');
     setConfirmation(null);
     setSelectedDoctor(null);
     setSelectedSlot(null);
@@ -43,7 +65,9 @@ export default function SymptomIntake() {
     const form = new FormData(event.currentTarget);
     const payload = Object.fromEntries(form);
 
-    if (!payload.symptoms?.trim()) {
+    payload.symptoms = symptomsText.trim();
+
+    if (!payload.symptoms) {
       setError('Please describe the symptoms before analysis.');
       return;
     }
@@ -62,6 +86,54 @@ export default function SymptomIntake() {
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleToggleListening = () => {
+    const SpeechRecognition = getSpeechRecognition();
+
+    if (!SpeechRecognition) {
+      setVoiceMessage('Voice input is not supported in this browser. Please type symptoms manually.');
+      return;
+    }
+
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setIsListening(false);
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = voiceLanguage;
+    recognition.interimResults = true;
+    recognition.continuous = true;
+    baseTranscriptRef.current = symptomsText.trim();
+
+    recognition.onstart = () => {
+      setVoiceMessage(voiceLanguage === 'hi-IN' ? 'सुन रहा है... अपनी समस्या बताएं।' : 'Listening... describe your symptoms.');
+      setIsListening(true);
+    };
+
+    recognition.onresult = (event) => {
+      const transcript = Array.from(event.results)
+        .map((result) => result[0]?.transcript || '')
+        .join(' ')
+        .trim();
+      const nextSymptoms = [baseTranscriptRef.current, transcript].filter(Boolean).join(' ');
+      setSymptomsText(nextSymptoms);
+    };
+
+    recognition.onerror = () => {
+      setVoiceMessage('Voice input stopped. Please try again or type symptoms manually.');
+      setIsListening(false);
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+      setVoiceMessage((current) => (current.includes('not supported') ? current : 'Voice input captured. You can edit before analysis.'));
+    };
+
+    recognitionRef.current = recognition;
+    recognition.start();
   };
 
   const handleBookAppointment = async () => {
@@ -156,7 +228,59 @@ export default function SymptomIntake() {
             </div>
           </div>
           <div className="mt-6 space-y-4">
-            <Textarea label="Symptoms" name="symptoms" placeholder="Describe symptoms, pain, and related concerns" required />
+            <div className="rounded-lg border border-cyan-100 bg-cyan-50/60 p-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                <label className="block sm:w-48">
+                  <span className="mb-1 block text-sm font-medium text-slate-700">Voice Language</span>
+                  <select
+                    value={voiceLanguage}
+                    onChange={(event) => setVoiceLanguage(event.target.value)}
+                    disabled={isListening || isSubmitting}
+                    className="w-full rounded-md border border-cyan-200 bg-white px-3 py-2 text-sm outline-none focus:border-cyan-700 focus:ring-2 focus:ring-cyan-100 disabled:opacity-60"
+                  >
+                    {languageOptions.map((language) => (
+                      <option key={language.value} value={language.value}>
+                        {language.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={handleToggleListening}
+                  disabled={isSubmitting}
+                  className={`inline-flex w-full items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition-all sm:w-auto ${
+                    isListening
+                      ? 'bg-red-600 text-white hover:bg-red-700'
+                      : 'bg-slate-950 text-white hover:bg-slate-800'
+                  } disabled:cursor-not-allowed disabled:opacity-60`}
+                >
+                  {isListening ? <MicOff size={16} /> : <Mic size={16} />}
+                  {isListening ? 'Stop Recording' : 'Start Voice Intake'}
+                </button>
+              </div>
+              <div className="mt-3 flex items-center gap-2 text-sm text-slate-600">
+                <span
+                  className={`h-2.5 w-2.5 rounded-full ${
+                    isListening ? 'animate-pulse bg-red-500 ring-4 ring-red-100' : 'bg-cyan-600'
+                  }`}
+                />
+                <span>{voiceMessage || 'Use voice intake in English or Hindi, then review the text before analysis.'}</span>
+              </div>
+            </div>
+
+            <Textarea
+              label="Symptoms"
+              name="symptoms"
+              value={symptomsText}
+              onChange={(event) => setSymptomsText(event.target.value)}
+              placeholder={
+                voiceLanguage === 'hi-IN'
+                  ? 'अपने लक्षण बताएं, जैसे बुखार, दर्द, सांस लेने में समस्या...'
+                  : 'Describe symptoms, pain, and related concerns'
+              }
+              required
+            />
             <Input label="Duration" name="duration" placeholder="3 days" />
             <label className="block">
               <span className="mb-1 block text-sm font-medium text-slate-700">Severity</span>
